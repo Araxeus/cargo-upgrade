@@ -179,6 +179,37 @@ pub fn update_package(name: &str) -> Result<()> {
 /// # Panics
 /// Will panic if the command fails to execute
 pub fn update_all_packages() -> Result<()> {
+    update_all_packages_with(Installer::Cargo)
+}
+
+/// Installation command to use after checking for outdated packages.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Installer {
+    Cargo,
+    Binstall,
+}
+
+fn binstall_package(name: &str) -> Result<()> {
+    // Inherit the terminal so binstall can show its sources and ask for confirmation.
+    let status = Command::new("cargo")
+        .args(["binstall", name, "--locked"])
+        .status()?;
+    if !status.success() {
+        return Err(std::io::Error::other(format!(
+            "cargo binstall failed for {name} ({status})"
+        )));
+    }
+    Ok(())
+}
+
+/// Upgrade outdated packages using the selected installer.
+///
+/// # Errors
+/// Returns an error if a command cannot be run or binstall fails.
+///
+/// # Panics
+/// Panics if Cargo returns a package version without a closing quote.
+pub fn update_all_packages_with(installer: Installer) -> Result<()> {
     let packages = get_outdated_packages()?;
 
     let mut done_one = false;
@@ -196,7 +227,10 @@ pub fn update_all_packages() -> Result<()> {
                 println!("Skipping self update in debug mode");
                 continue;
             }
-            move_executable_to_temp_folder()?;
+            // Keep the current executable in place if binstall is unavailable.
+            if installer == Installer::Cargo {
+                move_executable_to_temp_folder()?;
+            }
         }
         println!(
             "Upgrading {} from {} to {}",
@@ -204,7 +238,10 @@ pub fn update_all_packages() -> Result<()> {
             formatted.version,
             formatted.new_version.unwrap()
         );
-        update_package(&package.name)?;
+        match installer {
+            Installer::Cargo => update_package(&package.name)?,
+            Installer::Binstall => binstall_package(&package.name)?,
+        }
         done_one = true;
     }
 
